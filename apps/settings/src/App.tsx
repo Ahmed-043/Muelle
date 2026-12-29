@@ -7,7 +7,6 @@ import {
   type Config,
   type DockPosition,
   type DockDensity,
-  type DockApps,
   type DockAutoHideSpeed,
   type DockHidingMode,
   type IconStyle,
@@ -689,6 +688,29 @@ export function App() {
       .then((folder) => folder && update({ menuBarMusicFolder: folder }))
       .catch((error) => setFailed(String(error)));
   };
+  const addPinnedItem = (path: string | null) => {
+    if (!path) return;
+    const current = config.menuBarPinnedItems ?? [];
+    if (
+      current.some((item) => item.path.toLowerCase() === path.toLowerCase())
+    ) {
+      return;
+    }
+    const name = path.split(/[\\/]/).filter(Boolean).pop();
+    update({
+      menuBarPinnedItems: [...current, name ? { path, name } : { path }],
+    });
+  };
+  const choosePinnedFile = () => {
+    pickClockTarget(null, t.clockTargetApps, t.clockTargetAllFiles)
+      .then(addPinnedItem)
+      .catch((error) => setFailed(String(error)));
+  };
+  const choosePinnedFolder = () => {
+    pickFolder(null)
+      .then(addPinnedItem)
+      .catch((error) => setFailed(String(error)));
+  };
   const chooseMenuIcon = () => {
     pickMenuIcon(config.menuBarIconFile ?? null, t.menuBarIconImages)
       .then((file) => {
@@ -1066,16 +1088,15 @@ export function App() {
                     }
                   />
                 </Row>
-                {(displays.length !== 1 || config.dockApps === "display") && (
-                  <Row label={t.dockApps} hint={t.dockAppsHint}>
-                    <Select<DockApps>
-                      label={t.dockApps}
-                      value={config.dockApps ?? "all"}
-                      options={[
-                        { value: "all", label: t.dockAppsAll },
-                        { value: "display", label: t.dockAppsDisplay },
-                      ]}
-                      onChange={(dockApps) => update({ dockApps })}
+                {(config.dockAllDisplays || displays.length !== 1 || config.dockApps === "display") && (
+                  <Row
+                    label={(t as any).dockSameAppsAllDisplays ?? "Same apps on all displays"}
+                    hint={(t as any).dockSameAppsAllDisplaysHint ?? "Show the same running and pinned apps on every display, even if their windows are on another display. Turn off to show only apps open on each display."}
+                  >
+                    <Toggle
+                      label={(t as any).dockSameAppsAllDisplays ?? "Same apps on all displays"}
+                      checked={(config.dockApps ?? "all") === "all"}
+                      onChange={(same) => update({ dockApps: same ? "all" : "display" })}
                     />
                   </Row>
                 )}
@@ -2482,6 +2503,44 @@ export function App() {
                   />
                 </SubRow>
                 <SubRow
+                  label={(t as any).menuBarPinnedItems ?? "Menubar Shortcuts & Files"}
+                  hint={(t as any).menuBarPinnedItemsHint ?? "Add files, folders, or shortcuts to open from the top-left of the menu bar."}
+                  stacked
+                  open={config.menuBar}
+                >
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "100%" }}>
+                    {(config.menuBarPinnedItems ?? []).map((item, idx) => (
+                      <div
+                        key={item.path}
+                        title={item.path}
+                        style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", background: "rgba(255,255,255,0.06)", padding: "6px 10px", borderRadius: "6px" }}
+                      >
+                        <span style={{ fontSize: "13px", wordBreak: "break-all" }}>
+                          {item.name || item.path}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-text"
+                          onClick={() => {
+                            const next = (config.menuBarPinnedItems ?? []).filter((_, i) => i !== idx);
+                            update({ menuBarPinnedItems: next });
+                          }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "4px" }}>
+                      <button type="button" className="push" onClick={choosePinnedFile}>
+                        {(t as any).menuBarPinnedFileChoose ?? "Choose file…"}
+                      </button>
+                      <button type="button" className="push" onClick={choosePinnedFolder}>
+                        {(t as any).menuBarPinnedFolderChoose ?? "Choose folder…"}
+                      </button>
+                    </div>
+                  </div>
+                </SubRow>
+                <SubRow
                   label={t.menuBarUsageSeparate}
                   hint={t.menuBarUsageSeparateHint}
                   open={usageAvailable}
@@ -2994,6 +3053,7 @@ const THEMES: readonly Appearance[] = [
   "frosted",
   "clear",
   "liquidGlass",
+  "transparent",
 ];
 
 function themeName(t: Texts, theme: Appearance): string {
@@ -3010,6 +3070,8 @@ function themeName(t: Texts, theme: Appearance): string {
       return t.themeClear;
     case "liquidGlass":
       return t.themeLiquidGlass;
+    case "transparent":
+      return (t as any).themeTransparent ?? "Transparente (Solo iconos)";
   }
 }
 

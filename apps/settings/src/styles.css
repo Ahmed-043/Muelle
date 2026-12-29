@@ -1718,6 +1718,20 @@ textarea:focus-visible {
   box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
 }
 
+.theme-layer[data-theme="transparent"] {
+  --ink: #fff;
+  --bar: transparent;
+  --dock: transparent;
+  --rim: transparent;
+}
+
+.theme-layer[data-theme="transparent"] .theme-dock,
+.theme-layer[data-theme="transparent"] .theme-bar {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
 /* Static highlights mirror the native coating; previews never animate. */
 .theme-layer[data-theme="liquidGlass"] {
   --bar: rgba(245, 249, 255, .44);

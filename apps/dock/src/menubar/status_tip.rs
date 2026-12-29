@@ -22,6 +22,7 @@ pub(crate) enum Tip {
     AppVolume(usize),
     Tray(u64),
     Weather,
+    PinnedItem(usize),
 }
 
 /// One tool over the bar's window, moved to the icon under the pointer.

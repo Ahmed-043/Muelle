@@ -551,6 +551,7 @@ impl MenuBar {
                         Action::TrayIcon(id) => Tip::Tray(*id),
                         Action::Sound if self.status.volume.is_some() => Tip::Volume,
                         Action::Weather => Tip::Weather,
+                        Action::PinnedItem(idx) => Tip::PinnedItem(*idx),
                         _ => return None,
                     };
                     Some((tip, (*left, *right)))
@@ -587,6 +588,18 @@ impl MenuBar {
                 Some(Tip::Weather) => {
                     weather.map_or_else(String::new, |(_, weather)| weather.tip.clone())
                 }
+                Some(Tip::PinnedItem(idx)) => self
+                    .look
+                    .as_ref()
+                    .and_then(|look| look.pinned_items.get(idx))
+                    .map(|item| {
+                        item.name.clone().unwrap_or_else(|| {
+                            std::path::Path::new(&item.path)
+                                .file_name()
+                                .map_or_else(|| item.path.clone(), |n| n.to_string_lossy().into_owned())
+                        })
+                    })
+                    .unwrap_or_default(),
                 Some(Tip::AppVolume(_)) | None => String::new(),
             });
         }

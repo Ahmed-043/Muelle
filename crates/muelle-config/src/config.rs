@@ -41,6 +41,14 @@ pub enum Language {
     Auto,
 }
 
+/// A file or shortcut pinned to the top-left side of the menu bar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuBarPinnedItem {
+    pub path: String,
+    pub name: Option<String>,
+}
+
 /// User settings. Missing fields use their default values, so adding fields
 /// does not break existing configuration files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +259,8 @@ pub struct Config {
     pub menu_bar_island_ai_notices: bool,
     /// A short sound with each of those notices.
     pub menu_bar_island_ai_notices_sound: bool,
+    /// Files and shortcuts pinned to the top-left of the menu bar.
+    pub menu_bar_pinned_items: Vec<MenuBarPinnedItem>,
     /// The island's shelf: files dropped on the island are copied there, to
     /// be dragged into another app later. Emptied when the dock quits. Off by
     /// default: it shows nothing until it is enabled and a file is dropped.
@@ -767,6 +777,7 @@ impl Default for Config {
             menu_bar_island_dark_popups: true,
             menu_bar_island_ai_notices: true,
             menu_bar_island_ai_notices_sound: false,
+            menu_bar_pinned_items: Vec::new(),
             menu_bar_shelf: false,
             menu_bar_clock_target: None,
             menu_bar_circle: true,

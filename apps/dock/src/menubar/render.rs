@@ -330,6 +330,50 @@ impl MenuBar {
             left_end = left + px(ITEM_GAP);
         }
 
+        for (index, item) in look.pinned_items.iter().enumerate() {
+            let item_left = left_end + px(ITEM_GAP);
+            let side = px(16.0);
+            let top = ((height - side) / 2.0).round();
+
+            if look.held == Some(Action::PinnedItem(index)) {
+                let inset = px(2.0);
+                add_rounded_box(
+                    c,
+                    &layers,
+                    item_left - inset,
+                    top - inset,
+                    side + inset * 2.0,
+                    side + inset * 2.0,
+                    4.0 * scale,
+                    pressed_fill(look.light),
+                    None,
+                )?;
+            }
+
+            let icon_image = muelle_shell::icons::load_icon(&item.path, (side as u32).max(16)).ok();
+            if let Some(image) = icon_image {
+                if let Ok(brush) = gfx.icon_brush(&image, side as u32) {
+                    add_visual(c, &layers, &brush.cast()?, item_left, top, side, side)?;
+                }
+            } else {
+                let glyph = gfx.glyph_brush(&[('\u{E718}', 1.0)], scale * 14.0, ink)?;
+                add_visual(
+                    c,
+                    &layers,
+                    &glyph.brush.cast()?,
+                    item_left + (side - glyph.width) / 2.0,
+                    top + (side - glyph.height) / 2.0,
+                    glyph.width,
+                    glyph.height,
+                )?;
+            }
+
+            let item_right = item_left + side;
+            self.zones
+                .push((item_left - slop, item_right + slop, Action::PinnedItem(index)));
+            left_end = item_right;
+        }
+
         // Right side, from the edge inward.
         let mut right = width - px(SIDE_MARGIN);
         let status = look.status;

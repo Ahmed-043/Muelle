@@ -128,20 +128,19 @@ impl Theme {
                 pick(rgba(246, 250, 255, 24), rgba(230, 234, 240, 255))
             }
             (Material::LiquidGlass, false) => pick(rgba(18, 24, 34, 46), rgba(34, 40, 50, 255)),
+            (Material::Transparent, _) => rgba(0, 0, 0, 0),
         };
         let (sheen, rim) = match (material, light) {
             (Material::Standard, _) => (38, [150, 40, 30, 105]),
             (Material::Frosted, true) => (46, [190, 60, 50, 135]),
             (Material::Frosted, false) => (30, [115, 35, 28, 90]),
-            // All the light is on the edge, like a lens.
             (Material::Clear, _) => (56, [235, 80, 60, 190]),
             (Material::LiquidGlass, _) if !translucent => (0, [100, 30, 25, 70]),
             (Material::LiquidGlass, true) => (64, [255, 68, 24, 235]),
             (Material::LiquidGlass, false) => (48, [245, 56, 20, 205]),
+            (Material::Transparent, _) => (0, [0, 0, 0, 0]),
         };
         let panel_tint = match (material, light) {
-            // A single translucent coating over the native blur. Do not add
-            // another luminosity/tint layer: it makes these panels look solid.
             (Material::Standard, true) => pick(rgba(246, 246, 248, 140), tint),
             (Material::Standard, false) => pick(rgba(40, 40, 44, 128), tint),
             (Material::Frosted, true) => pick(rgba(246, 248, 252, 160), tint),
@@ -149,12 +148,9 @@ impl Theme {
             (Material::Clear, _) => pick(rgba(24, 24, 28, 112), tint),
             (Material::LiquidGlass, true) => pick(rgba(246, 250, 255, 124), tint),
             (Material::LiquidGlass, false) => pick(rgba(22, 28, 38, 114), tint),
+            (Material::Transparent, _) => rgba(0, 0, 0, 0),
         };
-        // Without the blur under it (energy saver, or Windows transparency
-        // off) that coating let the windows behind a menu read through its
-        // items. Menus and panels then keep their colour, nearly opaque; the
-        // dock and the bar stay as translucent as the theme asks.
-        let panel_tint = if translucent && !glass.has_backdrop() {
+        let panel_tint = if translucent && !glass.has_backdrop() && material != Material::Transparent {
             Color {
                 A: panel_tint.A.max(UNBLURRED_PANEL_ALPHA),
                 ..panel_tint
@@ -175,7 +171,9 @@ impl Theme {
             } else {
                 rgba(255, 255, 255, 64)
             },
-            shadow: if light {
+            shadow: if material == Material::Transparent {
+                rgba(0, 0, 0, 0)
+            } else if light {
                 rgba(0, 0, 0, 56)
             } else {
                 rgba(0, 0, 0, 96)
@@ -208,6 +206,7 @@ impl Theme {
                 pick(rgba(246, 250, 255, 102), rgba(236, 240, 246, 255))
             }
             (Material::LiquidGlass, false) => pick(rgba(20, 26, 36, 122), rgba(30, 36, 46, 255)),
+            (Material::Transparent, _) => rgba(0, 0, 0, 0),
         };
         Self {
             tint,
@@ -258,7 +257,7 @@ impl Theme {
         // Leave room for GlassSurface's sheen too, so building it never grows
         // the buffer after adding the optional coating.
         let mut fills = Vec::with_capacity(4);
-        if self.glass.has_backdrop() {
+        if self.glass.has_backdrop() && self.tint.A > 0 {
             fills.push(c.CreateHostBackdropBrush()?.cast()?);
         }
         fills.push(c.CreateColorBrushWithColor(self.tint)?.cast()?);

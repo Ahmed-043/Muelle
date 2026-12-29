@@ -86,7 +86,17 @@ export type ExplorerIcon = "native" | "finder";
 export type StartIcon = "tile" | "logo";
 /** `auto` follows Windows' light or dark mode. */
 export type Appearance =
-  "auto" | "light" | "dark" | "frosted" | "clear" | "liquidGlass";
+  | "auto"
+  | "light"
+  | "dark"
+  | "frosted"
+  | "clear"
+  | "liquidGlass"
+  | "transparent";
+export interface MenuBarPinnedItem {
+  path: string;
+  name?: string | null;
+}
 export interface WeatherLocation {
   latitudeE2: number;
   longitudeE2: number;
@@ -284,6 +294,8 @@ export interface Config {
   menuBarNotifications: boolean;
   /** What the clock opens (an app, shortcut or URI); null for the notification center. */
   menuBarClockTarget: string | null;
+  /** Files and shortcuts pinned to the top-left of the menu bar. */
+  menuBarPinnedItems?: MenuBarPinnedItem[];
   accessoryBattery: boolean;
   weather?: boolean;
   /** A shorter weather card: the degrees and the sky only (issue #198). */

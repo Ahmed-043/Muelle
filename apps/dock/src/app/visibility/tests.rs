@@ -721,9 +721,13 @@ fn another_displays_dock_hides_by_the_main_docks_rules() {
         right: 1920,
         bottom: 1080,
     };
-    assert_eq!(app_overlap(display, dock, Some(maximized)), Some(true));
-    assert_eq!(app_overlap(display, dock, Some(beside)), Some(false));
-    assert_eq!(app_overlap(display, dock, Some(elsewhere)), Some(true));
+    assert_eq!(app_overlap(display, dock, Some(maximized), &[]), Some(true));
+    assert_eq!(app_overlap(display, dock, Some(beside), &[]), Some(false));
+    assert_eq!(app_overlap(display, dock, Some(elsewhere), &[]), Some(false));
+    assert_eq!(
+        app_overlap(display, dock, Some(elsewhere), &[maximized]),
+        Some(true)
+    );
 }
 
 #[test]
@@ -916,7 +920,7 @@ fn native_forecast_popup_holds_autohide_ignores_foreign_events_and_closes() -> R
 }
 
 #[test]
-fn an_app_on_another_display_hides_the_intelligent_dock() {
+fn an_app_on_another_display_only_hides_when_this_display_is_covered() {
     use super::{app_overlap, smart_covered};
     use windows::Win32::Foundation::RECT;
     let first = RECT {
@@ -949,14 +953,31 @@ fn an_app_on_another_display_hides_the_intelligent_dock() {
         right: 7680,
         bottom: 2160,
     };
-    assert_eq!(app_overlap(first, dock, Some(maximized_here)), Some(true));
-    assert_eq!(app_overlap(first, dock, Some(small_here)), Some(false));
-    assert_eq!(app_overlap(first, dock, Some(on_second)), Some(true));
-    assert_eq!(app_overlap(first, dock, None), Some(false));
-    // Working on the second display, the dock left on the first goes away.
+    assert_eq!(
+        app_overlap(first, dock, Some(maximized_here), &[]),
+        Some(true)
+    );
+    assert_eq!(app_overlap(first, dock, Some(small_here), &[]), Some(false));
+    assert_eq!(app_overlap(first, dock, Some(on_second), &[]), Some(false));
+    assert_eq!(
+        app_overlap(first, dock, Some(on_second), &[small_here]),
+        Some(false)
+    );
+    assert_eq!(
+        app_overlap(first, dock, Some(on_second), &[maximized_here]),
+        Some(true)
+    );
+    assert_eq!(app_overlap(first, dock, None, &[]), Some(false));
+    // Working on the second display leaves the first display's dock visible
+    // unless a visible window on the first display covers it.
     for was_hidden in [false, true] {
+        assert!(!smart_covered(
+            app_overlap(first, dock, Some(on_second), &[small_here]),
+            false,
+            was_hidden
+        ));
         assert!(smart_covered(
-            app_overlap(first, dock, Some(on_second)),
+            app_overlap(first, dock, Some(on_second), &[maximized_here]),
             false,
             was_hidden
         ));

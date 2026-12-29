@@ -193,6 +193,7 @@ impl MenuBar {
                 clock_seconds: false,
             },
             widgets,
+            pinned_items: Vec::new(),
             clock_target: None,
             quotes: crate::quote::Quotes::default(),
             focus: None,
@@ -539,6 +540,7 @@ impl MenuBar {
             let mut bar = Self::create_mirror(gfx, display, self.hide_setting, self.widgets)?;
             bar.set_smart_hide(self.smart)?;
             bar.set_clock_target(self.clock_target.as_deref());
+            bar.pinned_items.clone_from(&self.pinned_items);
             bar.tray_order.clone_from(&self.tray_order);
             bar.visible = self.visible;
             bar.picture.clone_from(&self.picture);
@@ -957,6 +959,21 @@ impl MenuBar {
             self.cancel_island_hover();
         }
         self.widgets = widgets;
+        self.refresh(gfx)
+    }
+
+    pub fn set_pinned_items(
+        &mut self,
+        gfx: &Gfx,
+        items: &[muelle_config::MenuBarPinnedItem],
+    ) -> Result<()> {
+        for mirror in &mut self.mirrors {
+            mirror.set_pinned_items(gfx, items)?;
+        }
+        if self.pinned_items == items {
+            return Ok(());
+        }
+        self.pinned_items = items.to_vec();
         self.refresh(gfx)
     }
 

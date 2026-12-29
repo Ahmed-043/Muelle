@@ -50,12 +50,12 @@ fn smart_covered(app_overlap: Option<bool>, desktop: bool, was_hidden: bool) -> 
 }
 
 /// Whether the app in front, showing `front` of itself, keeps the `dock` on
-/// `display` away: when it reaches into it, or when it is on another
-/// display. Working there, the dock left here would only be in the way; it
-/// comes to that display from its edge, like the automatically hidden dock.
-fn app_overlap(display: RECT, dock: RECT, front: Option<RECT>) -> Option<bool> {
+/// `display` away: when it reaches into it on `display`, or, while the user
+/// works on another display, when another visible window on `display` (`shown`)
+/// still covers the `dock`. A window on another display never hides this one.
+fn app_overlap(display: RECT, dock: RECT, front: Option<RECT>, shown: &[RECT]) -> Option<bool> {
     match front {
-        Some(rect) if !rects_overlap(display, rect) => Some(true),
+        Some(rect) if !rects_overlap(display, rect) => Some(desktop_overlap(dock, shown)),
         Some(rect) => Some(rects_overlap(dock, rect)),
         None => Some(false),
     }
@@ -193,7 +193,13 @@ impl App {
             .then(|| tracker::visible_rect(front));
         let desktop = judged && tracker::is_wallpaper(HWND(front as *mut _));
         let launcher = judged && tracker::is_launcher(HWND(front as *mut _));
-        let shown = if desktop {
+        let shown = if desktop
+            || front_rect.flatten().is_some_and(|rect| {
+                self.dock_mirrors
+                    .iter()
+                    .any(|mirror| !rects_overlap(mirror.screen, rect))
+            })
+        {
             self.shown_windows()
         } else {
             Vec::new()
@@ -215,7 +221,7 @@ impl App {
             let overlap = if desktop {
                 Some(desktop_overlap(dock, &shown))
             } else {
-                front_rect.and_then(|rect| app_overlap(mirror.screen, dock, rect))
+                front_rect.and_then(|rect| app_overlap(mirror.screen, dock, rect, &shown))
             };
             let away = mirror.slide.target == 1.0;
             let covered = !launcher && smart_covered(overlap, desktop, away);
@@ -685,12 +691,17 @@ impl App {
                 let desktop = tracker::is_wallpaper(HWND(front as *mut _));
                 let app_overlap = if desktop {
                     Some(desktop_overlap(dock, &self.shown_windows()))
+                } else if self.windows.iter().any(|window| window.hwnd == front) {
+                    let front_rect = tracker::visible_rect(front);
+                    let shown =
+                        if front_rect.is_some_and(|rect| !rects_overlap(stage.key.screen, rect)) {
+                            self.shown_windows()
+                        } else {
+                            Vec::new()
+                        };
+                    app_overlap(stage.key.screen, dock, front_rect, &shown)
                 } else {
-                    self.windows
-                        .iter()
-                        .any(|window| window.hwnd == front)
-                        .then(|| app_overlap(stage.key.screen, dock, tracker::visible_rect(front)))
-                        .flatten()
+                    None
                 };
                 // The launcher shows the dock, whatever is behind it.
                 !tracker::is_launcher(HWND(front as *mut _))
@@ -758,6 +769,15 @@ impl App {
                 tracker::foreground_is_fullscreen(dock.screen)
             }
         });
+        let bar_smart = self.config.menu_bar_smart_hide && self.menubar.is_some();
+        let bar_front_rect = (bar_smart && self.windows.iter().any(|window| window.hwnd == front))
+            .then(|| tracker::visible_rect(front))
+            .flatten();
+        let bar_shown = if bar_front_rect.is_some() {
+            self.shown_windows()
+        } else {
+            Vec::new()
+        };
         if let Some(bar) = &mut self.menubar {
             // A lone bar has no other display's bar to tell it from.
             let followed = self
@@ -776,32 +796,27 @@ impl App {
             for strip in bar.reserved_strips() {
                 tracker::keep_below(front, strip);
             }
-            // Intelligent hiding (issue #61): the same test as the dock's,
-            // against the bar's strip.
-            let covered = self.config.menu_bar_smart_hide
-                && self.windows.iter().any(|window| window.hwnd == front)
-                && tracker::visible_rect(front)
-                    .is_some_and(|rect| rects_overlap(bar.bounds(), rect));
+            // Intelligent hiding (issue #61): judge each bar against windows
+            // on its own display so a window on another display never hides it.
+            let covered = bar_smart
+                && bar_front_rect.is_some_and(|rect| {
+                    app_overlap(monitor.screen, bar.bounds(), Some(rect), &bar_shown) == Some(true)
+                });
             if let Err(error) = bar.set_covered(&self.gfx, covered) {
                 muelle_shell::log::line(&format!("ocultación inteligente de la barra: {error:#}"));
             }
             // The copies on the other displays, each for its own display.
-            let front_rect = (self.config.menu_bar_smart_hide
-                && self.windows.iter().any(|window| window.hwnd == front))
-            .then(|| tracker::visible_rect(front))
-            .flatten();
             for (display, mirror) in bar.mirrors_mut() {
                 let full = tracker::display_is_fullscreen(display);
                 mirror_fullscreen |= full;
+                let mirror_covered = bar_smart
+                    && bar_front_rect.is_some_and(|rect| {
+                        app_overlap(display, mirror.bounds(), Some(rect), &bar_shown) == Some(true)
+                    });
                 let result = mirror
                     .set_dimmed(menu_bar_dimmed_on(followed, display))
                     .and_then(|()| mirror.set_visible(!full))
-                    .and_then(|()| {
-                        mirror.set_covered(
-                            &self.gfx,
-                            front_rect.is_some_and(|rect| rects_overlap(mirror.bounds(), rect)),
-                        )
-                    });
+                    .and_then(|()| mirror.set_covered(&self.gfx, mirror_covered));
                 if let Err(error) = result {
                     muelle_shell::log::line(&format!("barra superior en otra pantalla: {error:#}"));
                 }

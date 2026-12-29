@@ -2,13 +2,12 @@
 //! kept there to be dragged into another app later.
 //!
 //! Each copy lives in `%LOCALAPPDATA%\Muelle\Shelf\<id>\`, under its own
-//! name, so a file dragged out keeps it. The copies are deleted when they are
-//! removed, when the shelf is turned off and when the dock quits; a dock that
-//! crashed deletes what was left when it starts again (`reset`).
+//! name, so a file dragged out keeps it. The copies persist across restarts.
 //!
 //! Copies and thumbnails are made on a worker thread, never on the UI thread;
 //! the bar hears of every change through [`CHANGED`].
 
+use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -69,9 +68,27 @@ impl PartialEq for Thumbnail {
 pub struct Item {
     pub id: u64,
     pub name: String,
+    pub bytes: u64,
     /// Still being copied: it cannot be opened or dragged yet.
     pub copying: bool,
     pub thumbnail: Option<Thumbnail>,
+}
+
+/// Formats a byte count into a human readable string (B, KB, MB, GB).
+pub fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+
+    if bytes >= GB {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 /// The shelf as the bar draws it.
@@ -104,6 +121,21 @@ static STATE: Mutex<State> = Mutex::new(State {
 static LISTENERS: [AtomicIsize; 2] = [AtomicIsize::new(0), AtomicIsize::new(0)];
 /// A file of the shelf is being dragged out: the bar must not take it back.
 static DRAGGING: AtomicBool = AtomicBool::new(false);
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize, Deserialize)]
+struct PersistedItem {
+    id: u64,
+    name: String,
+    bytes: u64,
+    relative_path: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedIndex {
+    next_id: u64,
+    items: Vec<PersistedItem>,
+}
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -111,6 +143,146 @@ fn state() -> MutexGuard<'static, State> {
 
 fn root() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Muelle\\Shelf"))
+}
+
+fn save_index_locked(state: &State) {
+    let Some(root) = root() else { return };
+    let items = state
+        .entries
+        .iter()
+        .map(|e| {
+            let relative_path = e
+                .path
+                .strip_prefix(&root)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| e.path.to_string_lossy().into_owned());
+            PersistedItem {
+                id: e.item.id,
+                name: e.item.name.clone(),
+                bytes: e.bytes,
+                relative_path,
+            }
+        })
+        .collect();
+    let index = PersistedIndex {
+        next_id: state.next_id,
+        items,
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&index) {
+        let _ = fs::write(root.join("index.json"), json);
+    }
+}
+
+/// Restores persistent files on disk at startup if any exist.
+pub fn init() {
+    if INITIALIZED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(root) = root() else { return };
+    if !root.exists() {
+        let _ = fs::create_dir_all(&root);
+        return;
+    }
+    let index_file = root.join("index.json");
+    let mut restored = Vec::new();
+    let mut max_id = 1u64;
+
+    if let Ok(content) = fs::read_to_string(&index_file)
+        && let Ok(index) = serde_json::from_str::<PersistedIndex>(&content)
+    {
+        max_id = index.next_id;
+        for item in index.items {
+            let file_path = root.join(&item.relative_path);
+            if file_path.is_file() {
+                restored.push(Entry {
+                    item: Item {
+                        id: item.id,
+                        name: item.name,
+                        bytes: item.bytes,
+                        copying: false,
+                        thumbnail: None,
+                    },
+                    path: file_path,
+                    bytes: item.bytes,
+                });
+                max_id = max_id.max(item.id + 1);
+            }
+        }
+    } else if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir()
+                && let Some(folder_name) = path.file_name().and_then(|n| n.to_str())
+                && let Ok(id) = folder_name.parse::<u64>()
+            {
+                if let Ok(files) = fs::read_dir(&path) {
+                    for f in files.flatten() {
+                        let fpath = f.path();
+                        if fpath.is_file()
+                            && fpath.file_name().map_or(true, |name| name != "index.json")
+                        {
+                            let bytes = fs::metadata(&fpath).map_or(0, |m| m.len());
+                            let name = fpath
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned();
+                            restored.push(Entry {
+                                item: Item {
+                                    id,
+                                    name,
+                                    bytes,
+                                    copying: false,
+                                    thumbnail: None,
+                                },
+                                path: fpath,
+                                bytes,
+                            });
+                            max_id = max_id.max(id + 1);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !restored.is_empty() {
+        let mut state = state();
+        state.entries = restored;
+        state.next_id = max_id.max(1);
+        save_index_locked(&state);
+        let jobs_to_thumb: Vec<(u64, PathBuf)> = state
+            .entries
+            .iter()
+            .map(|e| (e.item.id, e.path.clone()))
+            .collect();
+        thread::Builder::new()
+            .name("muelle-shelf-init-thumbs".into())
+            .spawn(move || generate_initial_thumbnails(jobs_to_thumb))
+            .ok();
+    }
+}
+
+fn generate_initial_thumbnails(jobs: Vec<(u64, PathBuf)>) {
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    for (id, path) in jobs {
+        if com.is_ok() {
+            let thumbnail =
+                muelle_shell::icons::thumbnail(&path.to_string_lossy(), THUMBNAIL_PIXELS)
+                    .map(|image| Thumbnail(Arc::new(image)));
+            if let Some(thumb) = thumbnail {
+                let mut state = state();
+                if let Some(entry) = state.entries.iter_mut().find(|e| e.item.id == id) {
+                    entry.item.thumbnail = Some(thumb);
+                }
+                notify();
+            }
+        }
+    }
+    if com.is_ok() {
+        unsafe { CoUninitialize() };
+    }
 }
 
 /// Who shows the shelf.
@@ -145,6 +317,7 @@ fn notify() {
 
 /// What the bar draws.
 pub fn snapshot() -> Snapshot {
+    init();
     let state = state();
     Snapshot {
         items: state
@@ -252,6 +425,7 @@ pub fn add(paths: Vec<String>) {
                     item: Item {
                         id,
                         name,
+                        bytes,
                         copying: true,
                         thumbnail: None,
                     },
@@ -276,6 +450,7 @@ pub fn add(paths: Vec<String>) {
             let mut state = state();
             state.entries.retain(|entry| !ids.contains(&entry.item.id));
             state.skipped = Some(Skipped::Failed);
+            save_index_locked(&state);
         }
     }
     notify();
@@ -313,11 +488,13 @@ fn copy_all(jobs: Vec<Job>) {
                 Some(entry) if copied.is_ok() => {
                     entry.item.copying = false;
                     entry.item.thumbnail = thumbnail;
+                    save_index_locked(&state);
                     false
                 }
                 Some(_) => {
                     state.entries.retain(|entry| entry.item.id != job.id);
                     state.skipped = Some(Skipped::Failed);
+                    save_index_locked(&state);
                     true
                 }
                 // Removed, or the shelf emptied, while it was being copied.
@@ -354,6 +531,7 @@ pub fn remove(id: u64) {
         let removed = at.map(|at| state.entries.remove(at));
         if removed.is_some() {
             state.skipped = None;
+            save_index_locked(&state);
         }
         removed
     };
@@ -372,6 +550,7 @@ pub fn clear() {
         let had = !state.entries.is_empty() || state.skipped.is_some();
         state.entries.clear();
         state.skipped = None;
+        save_index_locked(&state);
         had
     };
     reset();
@@ -422,6 +601,14 @@ mod tests {
 
     fn file(name: &str, bytes: u64) -> (String, Kind) {
         (name.to_owned(), Kind::File(bytes))
+    }
+
+    #[test]
+    fn format_bytes_formats_units_correctly() {
+        assert_eq!(format_bytes(500), "500 B");
+        assert_eq!(format_bytes(1024), "1 KB");
+        assert_eq!(format_bytes(15 * 1024 * 1024), "15.0 MB");
+        assert_eq!(format_bytes(2 * 1024 * 1024 * 1024), "2.0 GB");
     }
 
     #[test]

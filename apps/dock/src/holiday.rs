@@ -6,8 +6,7 @@
 //! wakes for them. They stop with the Dock out of sight, with Windows'
 //! animations off and on energy saver, and the rest stays, still.
 //!
-//! Settings can take away the hat and the snow (`Config::holiday_theme`); the
-//! frost and its mist stay, all of it within the glass.
+//! Settings turns the whole seasonal decoration on or off (`Config::holiday_theme`).
 
 use std::{cell::Cell, sync::OnceLock};
 
@@ -245,10 +244,9 @@ pub struct Holiday {
 }
 
 impl Holiday {
-    /// For a Dock `(length, height)` along `edge`; `None` while it is
-    /// switched off. The frost goes in the `glass`, whose shape cuts it.
-    /// Without the `theme` there is only the frost and its mist, in the glass
-    /// too: with no snow to rise from, it would float over the Dock's edge.
+    /// For a Dock `(length, height)` along `edge`; `None` while it or the
+    /// Christmas `theme` is switched off. The frost goes in the `glass`, whose
+    /// shape cuts it.
     pub fn new(
         gfx: &Gfx,
         layers: &VisualCollection,
@@ -261,7 +259,7 @@ impl Holiday {
         let (Some(hat), Some(snow), Some(frost)) = (hat(), snow(), frost()) else {
             return Ok(None);
         };
-        if !HOLIDAY_DECORATION {
+        if !HOLIDAY_DECORATION || !theme {
             return Ok(None);
         }
         let side = (height * HAT).min(HAT_LARGEST * scale).round();
@@ -421,9 +419,8 @@ mod tests {
                 holiday.set_visible(true)?;
                 self.drifters.set(holiday.drifters.len());
             }
-            // The frost lies in the glass, and without the theme its mist too.
-            let mist = if self.theme { 0 } else { i32::from(PUFFS) };
-            assert_eq!(glass.Children()?.Count()?, 1 + mist);
+            // The frost lies in the glass only while the Christmas theme is on.
+            assert_eq!(glass.Children()?.Count()?, i32::from(self.theme));
             Ok(())
         }
 
@@ -484,8 +481,8 @@ mod tests {
                 drifters: Cell::new(0),
             };
             cards.push(crate::weather::Card::new(&gfx, key, &face)?);
-            let flakes = if theme { FLAKES } else { 0 };
-            assert_eq!(face.drifters.get(), usize::from(PUFFS + flakes));
+            let expected = if theme { usize::from(PUFFS + FLAKES) } else { 0 };
+            assert_eq!(face.drifters.get(), expected);
         }
         if std::env::var_os("MUELLE_USAGE_SHOT").is_some() {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(6);

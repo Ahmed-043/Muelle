@@ -292,6 +292,8 @@ enum Action {
     Quote,
     /// The weather: its forecast.
     Weather,
+    /// A file or shortcut pinned by the user to the top-left section of the menubar.
+    PinnedItem(usize),
 }
 
 /// The weather as the bar shows it, read by the Dock.
@@ -446,6 +448,8 @@ struct Look {
     library_selected: Option<usize>,
     /// The button whose panel is open: it shows pressed.
     held: Option<Action>,
+    /// Pinned shortcuts/files to render on the top-left of the menubar.
+    pinned_items: Vec<muelle_config::MenuBarPinnedItem>,
     /// The file of the user's picture, while one is loaded.
     picture: Option<String>,
     /// Unread Windows toast notifications are waiting in Notification Center.
@@ -1000,7 +1004,8 @@ pub(super) fn effective_bar_glass(
         appearance::Material::Standard => appearance::Glass::Solid,
         appearance::Material::Frosted
         | appearance::Material::Clear
-        | appearance::Material::LiquidGlass => appearance::Glass::Translucent,
+        | appearance::Material::LiquidGlass
+        | appearance::Material::Transparent => appearance::Glass::Translucent,
     }
 }
 
@@ -1078,6 +1083,8 @@ pub struct MenuBar {
     scale: f32,
     status: Status,
     widgets: MenuBarWidgets,
+    /// Files and shortcuts pinned to the top-left of the menu bar.
+    pinned_items: Vec<muelle_config::MenuBarPinnedItem>,
     /// What the clock opens (`Config::menu_bar_clock_target`). Not drawn, so
     /// it lives outside `widgets` and changing it redraws nothing.
     clock_target: Option<String>,

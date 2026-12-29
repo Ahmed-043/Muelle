@@ -113,16 +113,16 @@ const OVERLAP_ROWS: f32 = 1.0;
 /// Frames a minimize waits to learn its dock slot before giving up.
 const FRAMES_TO_AIM: u32 = 2;
 /// Frames and minimum duration stationary strips overlap the stand-in before
-/// dropping the DWM thumbnail and launching the genie (so WARP composition
-/// commits land even on high-refresh-rate displays).
-const HANDOVER_FRAMES: u32 = 3;
-const HANDOVER_MIN: Duration = Duration::from_millis(45);
+/// dropping the DWM thumbnail and launching the genie. Keep these minimal so
+/// the animation starts right after the first committed frame instead of pausing.
+const HANDOVER_FRAMES: u32 = 1;
+const HANDOVER_MIN: Duration = Duration::from_millis(0);
 /// Extra VSync ticks after `Compositor::RequestCommitAsync` completes so DWM
 /// scans out the committed stationary strips before the stand-in hides.
-const HANDOVER_POST_COMMIT_FRAMES: u32 = 2;
+const HANDOVER_POST_COMMIT_FRAMES: u32 = 1;
 /// Upper bound on waiting for `RequestCommitAsync` so a missed commit callback
 /// can never stall a flight on its stand-in.
-const HANDOVER_COMMIT_TIMEOUT: Duration = Duration::from_millis(250);
+const HANDOVER_COMMIT_TIMEOUT: Duration = Duration::from_millis(60);
 /// The dock's own thumbnail fades in over the last part of the animation.
 const LANDING_START: f32 = 0.8;
 /// How long the last frame of a restore stays up, so the real window has
@@ -326,7 +326,6 @@ struct Piece {
 
 struct Captured {
     image: Arc<IconImage>,
-    restore: IconImage,
 }
 
 enum Phase {
@@ -384,11 +383,11 @@ pub struct Flight {
     restoring: bool,
     /// The real window still has to be restored (restore flights only).
     restore_pending: bool,
-    /// Reduced restore pixels prepared on the capture worker.
-    captured: Option<(IconImage, RECT)>,
-    /// A minimize's full-resolution copy, compressed on the capture worker
-    /// after the reduced one (see `sharp`).
-    packing: Option<Receiver<Option<Arc<[u8]>>>>,
+    /// Captured pixels kept until the restore snapshot is built after flight.
+    captured: Option<(Arc<IconImage>, RECT)>,
+    /// A minimize's reduced and full-resolution restore copies, prepared on the
+    /// capture worker after the flight already has `image` (see `sharp`).
+    packing: Option<Receiver<(IconImage, Option<Arc<[u8]>>)>>,
     /// A restore's full-resolution copy, unpacked on a worker while it flies,
     /// for its last frame.
     unpacking: Option<Receiver<Option<IconImage>>>,
@@ -810,25 +809,31 @@ impl Flight {
         let visible = intersect(visible, shown);
         // Copying the screen takes 30-80 ms however small the rectangle, so it
         // runs on a worker from the first moment instead of holding the dock.
-        // Wait for one DWM composition cycle on the worker first so the capture
-        // never races ahead of the stand-in's first presented frame.
+        // Only wait for a DWM composition cycle when the stand-in was not
+        // already on screen before `start` ran.
         let (sender, shot) = channel();
         let (packed, packing) = channel();
         let capture = thread::Builder::new()
             .name("muelle-capture".into())
             .spawn(move || {
-                // SAFETY: `DwmFlush` is thread-safe and returns immediately on error.
-                unsafe {
-                    let _ = DwmFlush();
+                if !on_screen {
+                    // SAFETY: `DwmFlush` is thread-safe and returns immediately on error.
+                    unsafe {
+                        let _ = DwmFlush();
+                    }
                 }
                 let image = screen::capture(visible).map(|image| Arc::new(turn.image(image)));
                 drop(capture_permit);
                 let _ = sender.send(image.as_ref().map(|image| Captured {
-                    restore: halved(image),
                     image: Arc::clone(image),
                 }));
-                // After the flight has its copy, so it does not wait for this.
-                let _ = packed.send(image.and_then(|image| sharp::pack(&image)));
+                // Build restore copies after the flight already has its pixels,
+                // so downscaling and compression never delay launch.
+                if let Some(image) = image {
+                    let restore = halved(&image);
+                    let sharp = sharp::pack(&image);
+                    let _ = packed.send((restore, sharp));
+                }
             });
         if capture.is_err() {
             // SAFETY: These resources were created for this failed flight.
@@ -1125,15 +1130,21 @@ impl Flight {
     /// with the genie later.
     pub fn take_snapshot_for_restore(&mut self) -> Option<Snapshot> {
         let edge = self.turn.edge;
-        let sharp = self
+        let packed = self
             .packing
             .take()
-            .and_then(|packing| packing.try_recv().ok().flatten());
-        self.captured.take().map(|(image, window)| Snapshot {
-            image,
-            window,
-            edge,
-            sharp,
+            .and_then(|packing| packing.try_recv().ok());
+        self.captured.take().map(|(full, window)| {
+            let (image, sharp) = match packed {
+                Some((restore, sharp)) => (restore, sharp),
+                None => (halved(&full), None),
+            };
+            Snapshot {
+                image,
+                window,
+                edge,
+                sharp,
+            }
         })
     }
 
@@ -1199,13 +1210,13 @@ impl Flight {
         gfx: &Gfx,
         captured: Captured,
     ) -> Result<CompositionPropertySet> {
-        let Captured { image, restore } = captured;
+        let Captured { image } = captured;
         let window = self.source;
         let pieces = cut(gfx, &self.root, &image, image.height)?;
         let size = (image.width as f32, image.height as f32);
         let drive = bind(gfx, &self.genie, &pieces, size, false)?;
         let _ = gfx.flush_released_drawings();
-        self.captured = Some((restore, window));
+        self.captured = Some((image, window));
         Ok(drive)
     }
 }
@@ -1430,7 +1441,7 @@ mod tests {
     #[test]
     fn handover_waits_for_both_frame_count_and_minimum_duration() {
         let now = Instant::now();
-        let ready_at = now + HANDOVER_MIN;
+        let ready_at = now + Duration::from_millis(16);
         let deadline = now + HANDOVER_COMMIT_TIMEOUT;
         // Fallback when RequestCommitAsync is unavailable: preserve frame + min wait.
         assert!(!handover_complete(
@@ -1457,11 +1468,11 @@ mod tests {
             0,
             deadline,
         ));
-        // With RequestCommitAsync pending, stand-in stays up past HANDOVER_MIN
+        // With RequestCommitAsync pending, stand-in stays up past ready_at
         // until the commit completes or the safety deadline expires.
         assert!(!handover_complete(
             HANDOVER_FRAMES + 5,
-            ready_at + Duration::from_millis(40),
+            ready_at + Duration::from_millis(20),
             ready_at,
             Some(false),
             0,
@@ -1479,7 +1490,7 @@ mod tests {
         // the stationary strips before hiding the stand-in.
         assert!(!handover_complete(
             HANDOVER_FRAMES + 5,
-            ready_at + Duration::from_millis(40),
+            ready_at + Duration::from_millis(20),
             ready_at,
             Some(true),
             HANDOVER_POST_COMMIT_FRAMES - 1,
@@ -1487,7 +1498,7 @@ mod tests {
         ));
         assert!(handover_complete(
             HANDOVER_FRAMES + 5,
-            ready_at + Duration::from_millis(40),
+            ready_at + Duration::from_millis(20),
             ready_at,
             Some(true),
             HANDOVER_POST_COMMIT_FRAMES,

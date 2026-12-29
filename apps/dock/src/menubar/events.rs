@@ -558,6 +558,11 @@ impl MenuBar {
             Some(Action::Camera) => {
                 let _ = launcher::open_from("ms-settings:privacy-webcam", origin);
             }
+            Some(Action::PinnedItem(idx)) => {
+                if let Some(item) = self.look.as_ref().and_then(|look| look.pinned_items.get(idx)) {
+                    let _ = launcher::open_from(&item.path, origin);
+                }
+            }
             None => {}
         }
         Ok(())
@@ -856,6 +861,7 @@ impl MenuBar {
             library_search_focused: self.library_search_focused,
             library_selected: self.library_selected,
             held: self.held,
+            pinned_items: self.pinned_items.clone(),
             picture: self.picture.as_ref().map(|(file, _)| file.clone()),
             unread_notifications: has_unread_toasts(self.notifications, self.notifications_seen),
             notifications_silenced: self.notifications_silenced,

@@ -488,6 +488,7 @@ impl App {
                     )
                 })
                 .and_then(|()| bar.set_widgets(&self.gfx, widgets))
+                .and_then(|()| bar.set_pinned_items(&self.gfx, &self.config.menu_bar_pinned_items))
                 .and_then(|()| bar.set_quotes(&self.gfx, quotes))
                 .and_then(|()| bar.set_focus_label(&self.gfx, focus))
                 .and_then(|()| {

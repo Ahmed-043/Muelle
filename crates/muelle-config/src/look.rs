@@ -11,14 +11,17 @@ pub enum Material {
     Frosted,
     Clear,
     LiquidGlass,
+    /// Fully transparent surface without tint or shadow. Light content.
+    Transparent,
 }
 
 impl Material {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::Standard,
         Self::Frosted,
         Self::Clear,
         Self::LiquidGlass,
+        Self::Transparent,
     ];
 }
 
@@ -77,6 +80,7 @@ pub fn resolve(choice: Appearance, system_light: bool, host_backdrop: bool) -> L
         Appearance::Frosted => (Material::Frosted, system_light),
         Appearance::Clear => (Material::Clear, false),
         Appearance::LiquidGlass => (Material::LiquidGlass, system_light),
+        Appearance::Transparent => (Material::Transparent, false),
     };
     let glass = match (host_backdrop, choice) {
         (true, _) => Glass::Blurred,
@@ -108,6 +112,7 @@ mod tests {
                 Appearance::Frosted,
                 Appearance::Clear,
                 Appearance::LiquidGlass,
+                Appearance::Transparent,
             ] {
                 let look = resolve(explicit, system_light, false);
                 assert_eq!(look.glass, Glass::Translucent);
@@ -126,6 +131,7 @@ mod tests {
             Appearance::Frosted,
             Appearance::Clear,
             Appearance::LiquidGlass,
+            Appearance::Transparent,
         ] {
             for system_light in [false, true] {
                 let look = resolve(choice, system_light, true);
@@ -151,6 +157,8 @@ pub enum Appearance {
     /// Neutral lens-like glass. Older Aurora preferences migrate on read.
     #[serde(rename = "liquidGlass", alias = "aurora")]
     LiquidGlass,
+    /// Fully transparent surface without tint or shadow. Light content.
+    Transparent,
     /// Follow Windows' light or dark mode. Also what a theme added by a newer
     /// version reads as (serde needs this fallback last).
     #[default]

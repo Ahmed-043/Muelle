@@ -244,8 +244,8 @@ pub fn run() -> Result<()> {
     // `main`); OLE adds drag and drop on top of it and is released at the end.
     unsafe { OleInitialize(None).context("inicio: inicializar OLE")? };
     power_mode::restore_saver();
-    // Copies left on the shelf by a dock that did not quit cleanly.
-    crate::shelf::reset();
+    // Restore persistent files from disk for the shelf.
+    crate::shelf::init();
 
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -598,8 +598,7 @@ pub fn run() -> Result<()> {
         })
     });
     APP.set(None);
-    // The shelf empties when the dock quits.
-    crate::shelf::clear();
+    // The shelf persists across restarts.
     // SAFETY: Balances `OleInitialize` above, on the same thread.
     unsafe { OleUninitialize() };
     // Wait for taskbar takeover to finish before restoring it.

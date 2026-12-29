@@ -40,7 +40,7 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 pub(crate) const SHELF_WIDTH: f32 = 340.0;
 const COLUMNS: usize = 4;
 const HEADER: f32 = 44.0;
-const TILE_HEIGHT: f32 = 84.0;
+const TILE_HEIGHT: f32 = 98.0;
 const THUMB: f32 = 44.0;
 const EMPTY_ZONE: f32 = 92.0;
 const NOTE: f32 = 26.0;
@@ -255,13 +255,26 @@ pub(crate) fn draw_shelf_content(
             layers,
             &name.brush.cast()?,
             x + (tile_width - name.width) / 2.0,
-            thumb_y + thumb + px(6.0),
+            thumb_y + thumb + px(4.0),
             name.width,
             name.height,
         )?;
         if item.copying {
             label.SetOpacity(0.6)?;
         }
+        let size_str = shelf::format_bytes(item.bytes);
+        let size_brush =
+            gfx.text_brush_fitted(&size_str, scale, 9.5, false, ink, tile_width - px(8.0))?;
+        let size_label = add_visual(
+            c,
+            layers,
+            &size_brush.brush.cast()?,
+            x + (tile_width - size_brush.width) / 2.0,
+            thumb_y + thumb + px(4.0) + name.height + px(1.0),
+            size_brush.width,
+            size_brush.height,
+        )?;
+        size_label.SetOpacity(0.65)?;
         // The remove button on the thumbnail's corner, found before the
         // tile under it.
         let (close_x, close_y) = (thumb_x + thumb - close + px(6.0), thumb_y - px(6.0));
@@ -794,6 +807,7 @@ mod tests {
         let item = |id| shelf::Item {
             id,
             name: format!("{id}.png"),
+            bytes: 0,
             copying: false,
             thumbnail: None,
         };
